@@ -223,3 +223,6 @@ data/*
 legacy/*
 
 .idea
+/artifacts/
+
+/.venv-openl3/

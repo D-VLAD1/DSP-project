@@ -1,2 +1,6 @@
+"""Peng et al. OpenL3, LLTSA and SVM."""
+
+
 def main():
-    print("Hello World")
+    from .train import main as train
+    train()
