@@ -39,11 +39,40 @@ def select(x, y, groups):
     return best[1].fit(x, y), best[2]
 
 
+def evaluate_verma(directory, output):
+    from . import verma
+    from .train import metrics
+    names, groups, y = dataset(directory)
+    x = verma.inputs(directory, names)
+    scores = np.empty((len(y), 3))
+    assignment = np.zeros(len(y), dtype=int)
+    for fold, (a, b) in enumerate(folds(y, groups, 42), 1):
+        print(f'Outer fold {fold}/5', flush=True)
+        scaling, models, meta, *_ = verma.fit_stack([x[i] for i in a], y[a], groups[a])
+        scores[b, :2] = verma.probabilities(scaling, models, [x[i] for i in b])
+        scores[b, 2] = meta.predict_proba(scores[b, :2])[:, 1]
+        assignment[b] = fold
+    if not assignment.all() or not np.isfinite(scores).all():
+        raise ValueError('Incomplete outer predictions')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open('w', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(['name', 'group', 'fold', 'actual', 'lstm', 'ann', 'xgb', 'prediction'])
+        writer.writerows(zip(names, groups, assignment, y, *scores.T, (scores[:, 2] >= .5).astype(int)))
+    for label, p in zip(('LSTM', 'ANN', 'XGBoost'), scores.T):
+        print(label, metrics(y, np.column_stack((1-p, p))))
+    print(confusion_matrix(y, scores[:, 2] >= .5))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data-dir', type=Path, default=default_data_dir())
-    parser.add_argument('--output', type=Path, default=Path('artifacts/acoustic/nested.csv'))
+    parser.add_argument('--method', choices=['verma', 'acoustic'], default='verma')
+    parser.add_argument('--output', type=Path)
     args = parser.parse_args()
+    args.output = args.output or Path('artifacts') / args.method / 'nested.csv'
+    if args.method == 'verma':
+        return evaluate_verma(args.data_dir, args.output)
     names, groups, y = dataset(args.data_dir)
     x = acoustic.inputs(args.data_dir, names)
     p = np.zeros(len(y))

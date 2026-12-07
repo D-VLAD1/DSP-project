@@ -1,0 +1,8 @@
+# Python 3.11. On macOS install libomp before importing XGBoost.
+numpy==1.26.4
+scipy==1.13.1
+scikit-learn==1.5.2
+librosa==0.10.2.post1
+tensorflow==2.15.1
+xgboost==3.0.4
+matplotlib>=3.8,<3.11

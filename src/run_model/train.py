@@ -22,9 +22,9 @@ def metrics(y, probabilities, threshold=.5):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data-dir', type=Path, default=default_data_dir())
-    parser.add_argument('--method', choices=['acoustic', 'chen'], default='acoustic')
+    parser.add_argument('--method', choices=['verma', 'acoustic', 'chen'], default='verma')
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--repeats', type=int, default=1)
+    parser.add_argument('--repeats', type=int, default=1, help='CV repeats for acoustic and chen only')
     args = parser.parse_args(argv)
     if args.repeats < 1:
         parser.error('Expected a positive repeat count')
@@ -47,6 +47,11 @@ def validate(x, y, ids, method, threshold, run):
 
 def main():
     args = parse_args()
+    if args.method == 'verma':
+        if args.repeats != 1:
+            raise SystemExit('--repeats applies only to acoustic and chen')
+        from .verma import train as train_verma
+        return train_verma(args.data_dir, args.output)
     names, groups, labels = dataset(args.data_dir)
     train, test = split(groups, labels)
     if set(groups[train]) & set(groups[test]):
