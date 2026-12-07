@@ -1,4 +1,4 @@
-"""Peng et al. OpenL3, LLTSA and SVM."""
+"""Recording-level VOICED classifiers."""
 
 
 def main():
