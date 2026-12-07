@@ -8,7 +8,7 @@ import numpy as np
 from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.preprocessing import StandardScaler
 
-from .chen import dataset, split
+from .dataset import dataset, split
 from .parse_sound import load_samples, parse_hea
 
 
@@ -72,7 +72,57 @@ def networks():
     return lstm, ann
 
 
-def fit_base(rows, y, seed):
+def even_folds(y, groups, seed):
+    """Place large single-label groups first, balancing class counts and fold sizes."""
+    ids, inverse, sizes = np.unique(groups, return_inverse=True, return_counts=True)
+    rng = np.random.default_rng(seed)
+    order = rng.permutation(len(ids))
+    counts = np.zeros((5, 2), dtype=int)
+    assignment = np.empty(len(y), dtype=int)
+    for i in sorted(order, key=lambda j: -sizes[j]):
+        mask = inverse == i
+        labels = np.unique(y[mask])
+        if len(labels) != 1:
+            raise ValueError('Conflicting labels within ID')
+        label = labels[0]
+        fold = min(range(5), key=lambda k: (counts[k, label], counts[k].sum()))
+        assignment[mask] = fold
+        counts[fold, label] += sizes[i]
+    if not counts.all():
+        raise ValueError('Each fold needs both classes')
+    for fold in range(5):
+        yield np.flatnonzero(assignment != fold), np.flatnonzero(assignment == fold)
+
+
+def class_weights(y):
+    counts = np.bincount(y, minlength=2)
+    if not counts.all():
+        raise ValueError('Both classes required')
+    return {i: len(y)/(2*int(n)) for i, n in enumerate(counts)}
+
+
+def fit_network(model, name, x, y, epochs, weights, seed):
+    import tensorflow as tf
+    kwargs = dict(epochs=epochs, batch_size=32, verbose=0, class_weight=weights)
+    initial = model.get_weights() if name == 'ann' else None
+    try:
+        return model.fit(x, y, **kwargs).history
+    except tf.errors.InvalidArgumentError as exc:
+        # TF 2.15 can occasionally produce an empty dropout mask in graph mode.
+        # Limit the workaround to that failure and restart the ANN from scratch.
+        message = str(exc)
+        if (initial is None or 'dropout' not in message.lower()
+                or 'SelectV2' not in message or 'condition [0]' not in message):
+            raise
+        print('TensorFlow dropout graph error; restarting ANN in eager mode', flush=True)
+        tf.keras.utils.set_random_seed(seed)
+        model.set_weights(initial)
+        model.compile(optimizer='adam', loss='binary_crossentropy',
+                      metrics=['accuracy'], run_eagerly=True)
+        return model.fit(x, y, **kwargs).history
+
+
+def fit_base(rows, y, seed, weighted=False):
     import tensorflow as tf
     tf.keras.backend.clear_session()
     tf.keras.utils.set_random_seed(seed)
@@ -80,8 +130,9 @@ def fit_base(rows, y, seed):
     scaling = Scaling().fit(rows)
     models = networks()
     histories = {}
+    weights = class_weights(y) if weighted else None
     for name, model, x, epochs in zip(('lstm', 'ann'), models, scaling.transform(rows), (25, 10)):
-        histories[name] = model.fit(x, y, epochs=epochs, batch_size=32, verbose=0).history
+        histories[name] = fit_network(model, name, x, y, epochs, weights, seed)
     return scaling, models, histories
 
 
@@ -90,15 +141,16 @@ def probabilities(scaling, models, rows):
                             for model, x in zip(models, scaling.transform(rows))])
 
 
-def stack_inputs(rows, y, groups, seed):
+def stack_inputs(rows, y, groups, seed, variant="weighted"):
     scores = np.full((len(y), 2), np.nan)
     folds = np.zeros(len(y), dtype=int)
     cv = StratifiedGroupKFold(5, shuffle=True, random_state=seed)
-    for fold, (a, b) in enumerate(cv.split(np.zeros(len(y)), y, groups), 1):
+    partitions = cv.split(np.zeros(len(y)), y, groups) if variant == "paper" else even_folds(y, groups, seed)
+    for fold, (a, b) in enumerate(partitions, 1):
         if set(groups[a]) & set(groups[b]) or folds[b].any():
             raise ValueError('Overlapping stacking fold')
         print(f'Stacking fold {fold}/5', flush=True)
-        scaling, models, _ = fit_base([rows[i] for i in a], y[a], seed+fold)
+        scaling, models, _ = fit_base([rows[i] for i in a], y[a], seed+fold, variant == "weighted")
         scores[b] = probabilities(scaling, models, [rows[i] for i in b])
         folds[b] = fold
     if not np.isfinite(scores).all() or not folds.all():
@@ -106,18 +158,18 @@ def stack_inputs(rows, y, groups, seed):
     return scores, folds
 
 
-def fit_stack(rows, y, groups):
+def fit_stack(rows, y, groups, variant="weighted"):
     from xgboost import XGBClassifier
-    scores, folds = stack_inputs(rows, y, groups, 42)
+    scores, folds = stack_inputs(rows, y, groups, 42, variant)
     meta = XGBClassifier(max_depth=2, learning_rate=1., objective='binary:logistic',
                          n_estimators=10, random_state=42, n_jobs=1)
     meta.fit(scores, y)
     print('Training final LSTM and ANN', flush=True)
-    scaling, models, histories = fit_base(rows, y, 42)
+    scaling, models, histories = fit_base(rows, y, 42, variant == "weighted")
     return scaling, models, meta, histories, scores, folds
 
 
-def train(directory, output):
+def train(directory, output, variant="weighted"):
     names, groups, labels = dataset(directory)
     a, b = split(groups, labels)
     if set(groups[a]) & set(groups[b]):
@@ -125,7 +177,7 @@ def train(directory, output):
     print(f'Extracting features for {len(a)} training recordings', flush=True)
     rows = inputs(directory, names[a])
     y = labels[a]
-    scaling, models, meta, histories, scores, folds = fit_stack(rows, y, groups[a])
+    scaling, models, meta, histories, scores, folds = fit_stack(rows, y, groups[a], variant)
     output.mkdir(parents=True, exist_ok=True)
     for name, model in zip(('lstm', 'ann'), models):
         model.save(output / f'{name}.keras')
@@ -135,7 +187,7 @@ def train(directory, output):
         writer = csv.writer(stream)
         writer.writerow(['name', 'group', 'fold', 'actual', 'lstm', 'ann'])
         writer.writerows(zip(names[a], groups[a], folds, y, *scores.T))
-    bundle = dict(method='verma', threshold=.5, scaling=scaling, train_groups=set(groups[a]),
+    bundle = dict(method='verma', variant=variant, threshold=.5, scaling=scaling, train_groups=set(groups[a]),
                   test=dict(zip(names[b], groups[b])))
     with (output / 'model.pkl').open('wb') as stream:
         pickle.dump(bundle, stream)

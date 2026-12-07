@@ -9,8 +9,8 @@ from matplotlib.ticker import MaxNLocator, PercentFormatter
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--history', type=Path, default=Path('artifacts/verma/history.json'))
-    parser.add_argument('--output', type=Path, default=Path('artifacts/verma/training.png'))
+    parser.add_argument('--history', type=Path, default=Path('artifacts/verma-weighted/history.json'))
+    parser.add_argument('--output', type=Path, default=Path('artifacts/verma-weighted/training.png'))
     args = parser.parse_args()
     history = json.loads(args.history.read_text())
     fig, axes = plt.subplots(2, 2, figsize=(10, 6), layout='constrained')

@@ -6,15 +6,19 @@ readme = "README.md"
 authors = [
     { name = "Vlad Danylyshyn", email = "vladuslavsd@gmail.com" }
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.11,<3.12"
 dependencies = [
-    "ipykernel>=7.4.0",
-    "matplotlib>=3.11.2",
-    "numpy>=2.5.4",
-    "pandas>=3.0.6",
-    "scikit-learn>=1.9.1",
-    "scipy>=1.14",
-    "sounddevice>=0.5.6",
+    "numpy==1.26.4",
+    "scipy==1.13.1",
+    "scikit-learn==1.5.2",
+    "librosa==0.10.2.post1",
+    "tensorflow==2.15.1",
+    "xgboost==3.0.4",
+    "matplotlib>=3.8,<3.11",
+    "pandas>=2.2,<3",
+    "ipykernel>=6.29,<8",
+    "ipython>=8,<10",
+    "sounddevice>=0.5,<1",
 ]
 
 [project.scripts]
